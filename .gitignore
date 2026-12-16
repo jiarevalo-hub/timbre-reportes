@@ -1,0 +1,28 @@
+# Variables de entorno y contraseñas (NUNCA subir a Git)
+.env
+.env.local
+backend/.env
+frontend/.env
+
+# Backend Go (binarios compilados y temporales)
+backend/*.exe
+backend/*.dll
+backend/*.so
+backend/*.dylib
+backend/bin/
+backend/tmp/
+*.test
+*.out
+
+# Frontend React / Node (dependencias pesadas y build)
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+
+# Editores y Sistema Operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
