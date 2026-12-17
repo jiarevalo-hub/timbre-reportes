@@ -167,6 +167,7 @@ export default function Dashboard({ vista }: DashboardProps) {
           datos={datos.consultas_por_dia}
           desde={datos.filtros.desde}
           hasta={datos.filtros.hasta}
+          fechaActiva={fecha}
         />
       )}
 

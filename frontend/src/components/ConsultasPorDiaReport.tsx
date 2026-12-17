@@ -12,13 +12,18 @@ import {
 } from 'recharts'
 import { colorSerie, DESIGN_TOKENS } from '../tokens'
 import type { ConsultaMedicoDia } from '../types/reportes'
-import { formatearDiaCompleto, formatearDiaCorto, rangoFechas } from '../utils/dates'
+import {
+  formatearDiaCompleto,
+  nombreDiaCorto,
+  rangoFechas,
+} from '../utils/dates'
 import { descargarCsv } from '../utils/exportCsv'
 
 interface Props {
   datos: ConsultaMedicoDia[]
   desde: string
   hasta: string
+  fechaActiva: string
 }
 
 type ModoGrafica = 'lineas' | 'barras' | 'total_diario'
@@ -36,32 +41,66 @@ interface CustomTooltipProps {
   payload?: TooltipEntry[]
 }
 
+interface TopTickProps {
+  x?: number
+  y?: number
+  payload?: { value?: string; index?: number }
+  fechaActiva: string
+  fechas: string[]
+}
+
 const TOP_VISIBLE = 5
+
+function TickDiaTop({ x = 0, y = 0, payload, fechaActiva, fechas }: TopTickProps) {
+  const idx = payload?.index ?? -1
+  const esActivo = idx >= 0 && fechas[idx] === fechaActiva
+
+  return (
+    <text
+      x={x}
+      y={y - 10}
+      textAnchor="middle"
+      fill={esActivo ? DESIGN_TOKENS.colors.tealOscuro : DESIGN_TOKENS.colors.textoSuave}
+      fontSize={13}
+      fontWeight={800}
+    >
+      {payload?.value ?? ''}
+    </text>
+  )
+}
 
 function TooltipConsultas({ active, label, payload }: CustomTooltipProps) {
   if (!active || !payload?.length) return null
-  const ordenados = [...payload].sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0))
 
   return (
     <div className="cem-tooltip">
       <div className="cem-tooltip-title">{label}</div>
-      {ordenados.map((item) => (
-        <div key={item.name} className="cem-tooltip-row">
-          <span className="cem-tooltip-name">
-            <span
-              className="legend-dot"
-              style={{ background: item.color ?? DESIGN_TOKENS.colors.teal }}
-            />
-            {item.name}
-          </span>
-          <b>{item.value ?? 0}</b>
-        </div>
-      ))}
+      {payload.map((item) => {
+        const valor = Number(item.value ?? 0)
+        return (
+          <div key={item.name} className="cem-tooltip-row">
+            <span className="cem-tooltip-name">
+              <span
+                className="tooltip-swatch"
+                style={{ background: item.color ?? DESIGN_TOKENS.colors.teal }}
+              />
+              <span>
+                {item.name}: {valor} {valor === 1 ? 'atención' : 'atenciones'}
+              </span>
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
+export default function ConsultasPorDiaReport({
+  datos,
+  desde,
+  hasta,
+  fechaActiva,
+}: Props) {
   const [modoGrafica, setModoGrafica] = useState<ModoGrafica>('lineas')
   const [ocultos, setOcultos] = useState<Record<string, boolean>>({})
   const [busqueda, setBusqueda] = useState('')
@@ -106,7 +145,7 @@ export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
     for (const f of ejeFechas) {
       const punto: Record<string, number | string> = {
         fecha: f,
-        etiqueta: formatearDiaCorto(f),
+        etiqueta: nombreDiaCorto(f),
         total_dia: 0,
       }
       for (const m of medicosRank) {
@@ -216,6 +255,12 @@ export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
     )
   }
 
+  const fechasEje = useMemo(
+    () => serieGrafica.map((p) => String(p.fecha)),
+    [serieGrafica],
+  )
+  const muchosMedicos = medicosRank.length > 6
+
   return (
     <section className="report-section" aria-label="Reporte de consultas por médico y día">
       {/* Tarjeta de gráfica */}
@@ -226,7 +271,7 @@ export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
             <small className="chart-subtitle">
               Semana del {desde} al {hasta}
               {modoGrafica !== 'total_diario' && medicosRank.length > TOP_VISIBLE
-                ? ` · Mostrando Top ${TOP_VISIBLE} médicos (clic en un médico para mostrar u ocultar)`
+                ? ` · Mostrando Top ${TOP_VISIBLE} médicos (clic en la leyenda para mostrar otros)`
                 : ''}
             </small>
           </div>
@@ -244,111 +289,28 @@ export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
         </div>
 
         {serieGrafica.length > 0 && medicosRank.length > 0 ? (
-          <>
-            <div className="chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                {modoGrafica === 'lineas' ? (
-                  <LineChart
-                    data={serieGrafica}
-                    margin={{ top: 12, right: 18, left: 0, bottom: 8 }}
-                  >
-                    <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="etiqueta"
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13, fontWeight: 700 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <Tooltip content={<TooltipConsultas />} />
-                    {medicosRank.map((m) =>
-                      esVisible(m.cedula, m.visiblePorDefecto) ? (
-                        <Line
-                          key={m.cedula}
-                          type="monotone"
-                          dataKey={m.cedula}
-                          name={m.nombre}
-                          stroke={m.color}
-                          strokeWidth={3}
-                          dot={{ r: 4, fill: m.color, stroke: '#ffffff', strokeWidth: 2 }}
-                          activeDot={{ r: 6 }}
-                        />
-                      ) : null,
-                    )}
-                  </LineChart>
-                ) : modoGrafica === 'barras' ? (
-                  <BarChart
-                    data={serieGrafica}
-                    margin={{ top: 12, right: 18, left: 0, bottom: 8 }}
-                  >
-                    <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="etiqueta"
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13, fontWeight: 700 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <Tooltip content={<TooltipConsultas />} />
-                    {medicosRank.map((m) =>
-                      esVisible(m.cedula, m.visiblePorDefecto) ? (
-                        <Bar
-                          key={m.cedula}
-                          dataKey={m.cedula}
-                          name={m.nombre}
-                          fill={m.color}
-                          radius={[6, 6, 0, 0]}
-                        />
-                      ) : null,
-                    )}
-                  </BarChart>
-                ) : (
-                  <BarChart
-                    data={serieGrafica}
-                    margin={{ top: 12, right: 18, left: 0, bottom: 8 }}
-                  >
-                    <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="etiqueta"
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13, fontWeight: 700 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      stroke={DESIGN_TOKENS.colors.linea}
-                    />
-                    <Tooltip content={<TooltipConsultas />} />
-                    <Bar
-                      dataKey="total_dia"
-                      name="Total de consultas"
-                      fill={DESIGN_TOKENS.colors.teal}
-                      radius={[8, 8, 0, 0]}
-                    />
-                  </BarChart>
-                )}
-              </ResponsiveContainer>
-            </div>
-
+          <div
+            className={`chart-with-legend ${
+              modoGrafica === 'total_diario' || muchosMedicos ? 'legend-bottom' : ''
+            }`}
+          >
             {modoGrafica !== 'total_diario' && (
-              <div className="legend-pills" role="group" aria-label="Filtrar médicos en gráfica">
+              <div
+                className="chart-side-legend"
+                role="group"
+                aria-label="Filtrar médicos en gráfica"
+              >
                 {medicosRank.map((m) => {
                   const activo = esVisible(m.cedula, m.visiblePorDefecto)
                   return (
                     <button
                       key={m.cedula}
                       type="button"
-                      className={`legend-pill ${activo ? '' : 'inactive'}`}
+                      className={`side-legend-item ${activo ? '' : 'inactive'}`}
                       onClick={() => alternarMedico(m.cedula, m.visiblePorDefecto)}
                     >
-                      <span className="legend-dot" style={{ background: m.color }} />
-                      <span>
+                      <span className="side-legend-dot" style={{ background: m.color }} />
+                      <span className="side-legend-label">
                         {m.nombre} ({m.total})
                       </span>
                     </button>
@@ -356,7 +318,121 @@ export default function ConsultasPorDiaReport({ datos, desde, hasta }: Props) {
                 })}
               </div>
             )}
-          </>
+
+            <div className="chart-canvas-wrap">
+              <div className="chart-box">
+                <ResponsiveContainer width="100%" height="100%">
+                  {modoGrafica === 'lineas' ? (
+                    <LineChart
+                      data={serieGrafica}
+                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                    >
+                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                      <XAxis
+                        dataKey="etiqueta"
+                        orientation="top"
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        padding={{ left: 10, right: 10 }}
+                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
+                      />
+                      <YAxis
+                        allowDecimals={false}
+                        width={36}
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                      />
+                      <Tooltip
+                        content={<TooltipConsultas />}
+                        cursor={{ stroke: DESIGN_TOKENS.colors.linea, strokeWidth: 1.5 }}
+                      />
+                      {medicosRank.map((m) =>
+                        esVisible(m.cedula, m.visiblePorDefecto) ? (
+                          <Line
+                            key={m.cedula}
+                            type="monotone"
+                            dataKey={m.cedula}
+                            name={`${m.nombre} (${m.total})`}
+                            stroke={m.color}
+                            strokeWidth={3}
+                            dot={{ r: 5, fill: m.color, stroke: '#ffffff', strokeWidth: 2 }}
+                            activeDot={{
+                              r: 7,
+                              fill: m.color,
+                              stroke: '#ffffff',
+                              strokeWidth: 2,
+                            }}
+                          />
+                        ) : null,
+                      )}
+                    </LineChart>
+                  ) : modoGrafica === 'barras' ? (
+                    <BarChart
+                      data={serieGrafica}
+                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                    >
+                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                      <XAxis
+                        dataKey="etiqueta"
+                        orientation="top"
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
+                      />
+                      <YAxis
+                        allowDecimals={false}
+                        width={36}
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                      />
+                      <Tooltip content={<TooltipConsultas />} />
+                      {medicosRank.map((m) =>
+                        esVisible(m.cedula, m.visiblePorDefecto) ? (
+                          <Bar
+                            key={m.cedula}
+                            dataKey={m.cedula}
+                            name={`${m.nombre} (${m.total})`}
+                            fill={m.color}
+                            radius={[6, 6, 0, 0]}
+                          />
+                        ) : null,
+                      )}
+                    </BarChart>
+                  ) : (
+                    <BarChart
+                      data={serieGrafica}
+                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                    >
+                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                      <XAxis
+                        dataKey="etiqueta"
+                        orientation="top"
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
+                      />
+                      <YAxis
+                        allowDecimals={false}
+                        width={36}
+                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                        tickLine={false}
+                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                      />
+                      <Tooltip content={<TooltipConsultas />} />
+                      <Bar
+                        dataKey="total_dia"
+                        name="Total de atenciones"
+                        fill={DESIGN_TOKENS.colors.teal}
+                        radius={[8, 8, 0, 0]}
+                      />
+                    </BarChart>
+                  )}
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="list-empty">
             No hay consultas registradas para el rango y filtros seleccionados.

@@ -44,6 +44,13 @@ export function rangoFechas(desde: string, hasta: string): string[] {
   return resultado
 }
 
+/** Nombre corto del día de la semana, ej: "Lun", "Mar", "Mié" */
+export function nombreDiaCorto(isoFecha: string): string {
+  const [y, m, d] = isoFecha.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  return DIAS_CORTO[date.getDay()]
+}
+
 /** Formato legible corto para gráficas y tablas, ej: "Jue 17/12" */
 export function formatearDiaCorto(isoFecha: string): string {
   const [y, m, d] = isoFecha.split('-').map(Number)
