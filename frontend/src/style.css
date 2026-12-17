@@ -190,12 +190,6 @@ button:disabled {
   color: var(--cem-deep);
 }
 
-.nav-tab.soon {
-  opacity: 0.6;
-  cursor: default;
-  border: 1px dashed var(--line);
-}
-
 /* ==========================================================================
    Contenedor principal del Dashboard
    ========================================================================== */
@@ -667,32 +661,6 @@ button:disabled {
 }
 
 /* ==========================================================================
-   Tarjeta de próximo reporte (slot reservado)
-   ========================================================================== */
-
-.future-card {
-  border-style: dashed;
-  background: #fbfdfe;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 20px 24px;
-}
-
-.future-card h3 {
-  margin: 4px 0;
-  font-size: 18px;
-  color: var(--cem-navy);
-}
-
-.future-card p {
-  margin: 0;
-  font-size: 15px;
-  color: var(--text-muted);
-}
-
-/* ==========================================================================
    Responsive
    ========================================================================== */
 
@@ -715,8 +683,7 @@ button:disabled {
 
 @media (max-width: 600px) {
   .admin-header,
-  .dashboard-top,
-  .future-card {
+  .dashboard-top {
     flex-direction: column;
     align-items: stretch;
   }
