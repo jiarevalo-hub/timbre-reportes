@@ -177,20 +177,6 @@ export default function Dashboard({ vista }: DashboardProps) {
           hasta={datos.filtros.hasta}
         />
       )}
-
-      {vista === 'general' && (
-        <section className="card future-card" aria-label="Espacio para tercer reporte">
-          <div>
-            <div className="eyebrow">Próxima iteración</div>
-            <h3>Espacio reservado para Reporte 3</h3>
-            <p>
-              La arquitectura del dashboard está preparada para añadir el reporte consolidado
-              (tiempos de espera, duración promedio y comparativa por área) cuando lo definan.
-            </p>
-          </div>
-          <span className="hora-badge">En espera</span>
-        </section>
-      )}
     </div>
   )
 }

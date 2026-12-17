@@ -58,12 +58,6 @@ export default function Header({ vista, onChangeVista }: HeaderProps) {
         >
           Consultorios
         </button>
-        <span
-          className="nav-tab soon"
-          title="Espacio reservado para un tercer reporte en la siguiente iteración"
-        >
-          Reporte 3 · Pronto
-        </span>
       </nav>
     </header>
   )
