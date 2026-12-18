@@ -14,7 +14,7 @@ type ReportesRepositoryInterface interface {
 	GetConsultorioMedicoPorDia(ctx context.Context, f models.FiltrosQuery) ([]models.ConsultorioMedicoDia, error)
 	GetConsolidado(ctx context.Context, f models.FiltrosQuery) (*models.ReporteConsolidado, error)
 	GetRegistrosMasivos(ctx context.Context, f models.FiltrosQuery) ([]models.RegistroMasivo, error)
-	GetFiltros(ctx context.Context) (*models.FiltrosDisponibles, error)
+	GetFiltros(ctx context.Context, f models.FiltrosQuery) (*models.FiltrosDisponibles, error)
 }
 
 type registroInterno struct {
@@ -120,6 +120,10 @@ func (m *MockReportesRepository) GetMedicoPorDia(_ context.Context, f models.Fil
 
 	res := make([]models.MedicoPorDia, 0, len(mapa))
 	for _, v := range mapa {
+		// Solo mostrar médicos que efectivamente tuvieron al menos 1 consulta ese día
+		if v.TotalAtenciones == 0 {
+			continue
+		}
 		res = append(res, *v)
 	}
 	sort.Slice(res, func(i, j int) bool {
@@ -154,6 +158,10 @@ func (m *MockReportesRepository) GetConsultorioMedicoPorDia(_ context.Context, f
 
 	res := make([]models.ConsultorioMedicoDia, 0, len(mapa))
 	for _, v := range mapa {
+		// Solo mostrar médicos que efectivamente tuvieron al menos 1 consulta ese día
+		if v.TotalAtenciones == 0 {
+			continue
+		}
 		res = append(res, *v)
 	}
 	sort.Slice(res, func(i, j int) bool {
@@ -209,8 +217,6 @@ func (m *MockReportesRepository) GetConsolidado(_ context.Context, f models.Filt
 
 	for _, r := range filtrados {
 		out.KPIs.TotalLlamados++
-		medicosSet[r.CedulaMedico] = true
-		consSet[r.Consultorio] = true
 
 		a, ok := areaMap[r.Area]
 		if !ok {
@@ -236,6 +242,8 @@ func (m *MockReportesRepository) GetConsolidado(_ context.Context, f models.Filt
 
 		if r.FechaHoraAtencion != "" {
 			out.KPIs.TotalAtenciones++
+			medicosSet[r.CedulaMedico] = true
+			consSet[r.Consultorio] = true
 			a.atend++
 			d.atend++
 			det.atend++
@@ -311,6 +319,10 @@ func (m *MockReportesRepository) GetConsolidado(_ context.Context, f models.Filt
 	sort.Slice(out.TendenciaDiaria, func(i, j int) bool { return out.TendenciaDiaria[i].Dia < out.TendenciaDiaria[j].Dia })
 
 	for _, det := range detMap {
+		// Solo incluir médicos/filas con al menos 1 consulta ese día
+		if det.atend == 0 {
+			continue
+		}
 		promDur, promEsp := 0.0, 0.0
 		if det.cntDur > 0 {
 			promDur = round2(det.sumDur / float64(det.cntDur))
@@ -351,11 +363,30 @@ func (m *MockReportesRepository) GetRegistrosMasivos(_ context.Context, f models
 	return res, nil
 }
 
-func (m *MockReportesRepository) GetFiltros(_ context.Context) (*models.FiltrosDisponibles, error) {
+func (m *MockReportesRepository) GetFiltros(_ context.Context, f models.FiltrosQuery) (*models.FiltrosDisponibles, error) {
+	filtrados := m.filtrar(f)
+	medicosMap := map[string]string{}
 	consMap := map[string]bool{}
-	for _, r := range m.registros {
+	for _, r := range filtrados {
+		// Solo médicos y consultorios que tuvieron al menos 1 consulta en el rango/día
+		if r.FechaHoraAtencion == "" {
+			continue
+		}
+		medicosMap[r.CedulaMedico] = r.Medico
 		consMap[r.Consultorio] = true
 	}
+
+	medicosConConsulta := make([]models.MedicoOpcion, 0, len(medicosMap))
+	for ced, nom := range medicosMap {
+		medicosConConsulta = append(medicosConConsulta, models.MedicoOpcion{
+			Cedula: ced,
+			Nombre: nom,
+		})
+	}
+	sort.Slice(medicosConConsulta, func(i, j int) bool {
+		return medicosConConsulta[i].Nombre < medicosConConsulta[j].Nombre
+	})
+
 	cons := make([]string, 0, len(consMap))
 	for k := range consMap {
 		cons = append(cons, k)
@@ -364,7 +395,7 @@ func (m *MockReportesRepository) GetFiltros(_ context.Context) (*models.FiltrosD
 
 	return &models.FiltrosDisponibles{
 		Areas:        m.areas,
-		Medicos:      m.medicos,
+		Medicos:      medicosConConsulta,
 		Consultorios: cons,
 	}, nil
 }

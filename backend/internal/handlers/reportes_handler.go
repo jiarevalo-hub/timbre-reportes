@@ -21,9 +21,16 @@ func NewReportesHandler(repo repository.ReportesRepositoryInterface) *ReportesHa
 }
 
 func parseFiltros(c *gin.Context) (models.FiltrosQuery, error) {
+	fechaUnica := c.Query("fecha")
+	fechaInicio := c.DefaultQuery("fecha_inicio", "2000-01-01")
+	fechaFin := c.DefaultQuery("fecha_fin", "2100-12-31")
+	if fechaUnica != "" {
+		fechaInicio = fechaUnica
+		fechaFin = fechaUnica
+	}
 	f := models.FiltrosQuery{
-		FechaInicio: c.DefaultQuery("fecha_inicio", "2000-01-01"),
-		FechaFin:    c.DefaultQuery("fecha_fin", "2100-12-31"),
+		FechaInicio: fechaInicio,
+		FechaFin:    fechaFin,
 	}
 	if rawArea := c.Query("area_id"); rawArea != "" {
 		id, err := strconv.Atoi(rawArea)
@@ -81,7 +88,12 @@ func (h *ReportesHandler) Consolidado(c *gin.Context) {
 }
 
 func (h *ReportesHandler) Filtros(c *gin.Context) {
-	data, err := h.Repo.GetFiltros(c.Request.Context())
+	filtros, err := parseFiltros(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "area_id debe ser un número entero"})
+		return
+	}
+	data, err := h.Repo.GetFiltros(c.Request.Context(), filtros)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

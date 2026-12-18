@@ -358,10 +358,10 @@ func (h *HttpReportesRepository) GetRegistrosMasivos(ctx context.Context, f mode
 	return snap.GetRegistrosMasivos(ctx, f)
 }
 
-func (h *HttpReportesRepository) GetFiltros(ctx context.Context) (*models.FiltrosDisponibles, error) {
+func (h *HttpReportesRepository) GetFiltros(ctx context.Context, f models.FiltrosQuery) (*models.FiltrosDisponibles, error) {
 	snap, err := h.obtenerSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return snap.GetFiltros(ctx)
+	return snap.GetFiltros(ctx, f)
 }
