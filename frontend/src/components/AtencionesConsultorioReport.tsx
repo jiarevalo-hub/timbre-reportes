@@ -1,109 +1,209 @@
 import { useMemo, useState } from 'react'
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
 import { colorSerie, DESIGN_TOKENS } from '../tokens'
-import type { AtencionMedicoConsultorio } from '../types/reportes'
+import type {
+  AtencionConsultorioDia,
+  AtencionMedicoConsultorio,
+} from '../types/reportes'
+import { nombreDiaCorto, rangoFechas } from '../utils/dates'
 import { descargarCsv } from '../utils/exportCsv'
 
 interface Props {
   datos: AtencionMedicoConsultorio[]
+  datosDiarios: AtencionConsultorioDia[]
   desde: string
   hasta: string
+  fechaActiva: string
 }
 
 type ModoGrafica = 'medico_consultorio' | 'por_consultorio'
 type OrdenColumna = 'medico' | 'consultorio' | 'area' | 'atenciones'
 
-interface PuntoBarra {
-  etiqueta: string
-  subtitulo: string
-  atenciones: number
-  area: string
+interface TooltipEntry {
+  name?: string
+  value?: number
+  color?: string
 }
 
-interface TooltipBarraProps {
+interface CustomTooltipProps {
   active?: boolean
-  payload?: Array<{ payload?: PuntoBarra }>
+  label?: string
+  payload?: TooltipEntry[]
 }
 
-function TooltipConsultorio({ active, payload }: TooltipBarraProps) {
-  const item = payload?.[0]?.payload
-  if (!active || !item) return null
+interface TopTickProps {
+  x?: number
+  y?: number
+  payload?: { value?: string; index?: number }
+  fechaActiva: string
+  fechas: string[]
+}
+
+const TOP_VISIBLE = 5
+
+function TickDiaTop({ x = 0, y = 0, payload, fechaActiva, fechas }: TopTickProps) {
+  const idx = payload?.index ?? -1
+  const esActivo = idx >= 0 && fechas[idx] === fechaActiva
+
+  return (
+    <text
+      x={x}
+      y={y - 10}
+      textAnchor="middle"
+      fill={esActivo ? DESIGN_TOKENS.colors.tealOscuro : DESIGN_TOKENS.colors.textoSuave}
+      fontSize={13}
+      fontWeight={800}
+    >
+      {payload?.value ?? ''}
+    </text>
+  )
+}
+
+function TooltipSemanaConsultorio({ active, label, payload }: CustomTooltipProps) {
+  if (!active || !payload?.length) return null
 
   return (
     <div className="cem-tooltip">
-      <div className="cem-tooltip-title">{item.etiqueta}</div>
-      <div className="cem-tooltip-row">
-        <span>{item.subtitulo}</span>
-      </div>
-      <div className="cem-tooltip-row">
-        <span>Área</span>
-        <b>{item.area}</b>
-      </div>
-      <div className="cem-tooltip-row">
-        <span>Atenciones</span>
-        <b>{item.atenciones}</b>
-      </div>
+      <div className="cem-tooltip-title">{label}</div>
+      {payload.map((item) => {
+        const valor = Number(item.value ?? 0)
+        return (
+          <div key={item.name} className="cem-tooltip-row">
+            <span className="cem-tooltip-name">
+              <span
+                className="tooltip-swatch"
+                style={{ background: item.color ?? DESIGN_TOKENS.colors.teal }}
+              />
+              <span>
+                {item.name}: {valor} {valor === 1 ? 'atención' : 'atenciones'}
+              </span>
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-export default function AtencionesConsultorioReport({ datos, desde, hasta }: Props) {
-  const [modoGrafica, setModoGrafica] = useState<ModoGrafica>('medico_consultorio')
+function nombreCortoMedico(nombreCompleto: string): string {
+  const partes = nombreCompleto.trim().split(/\s+/)
+  if (partes.length >= 2) return `${partes[0]} ${partes[partes.length - 1]}`
+  return nombreCompleto
+}
+
+export default function AtencionesConsultorioReport({
+  datos,
+  datosDiarios,
+  desde,
+  hasta,
+  fechaActiva,
+}: Props) {
+  const [modoGrafica, setModoGrafica] = useState<ModoGrafica>('por_consultorio')
+  const [ocultosPorModo, setOcultosPorModo] = useState<
+    Record<ModoGrafica, Record<string, boolean>>
+  >({
+    medico_consultorio: {},
+    por_consultorio: {},
+  })
   const [busqueda, setBusqueda] = useState('')
   const [ordenPor, setOrdenPor] = useState<OrdenColumna>('atenciones')
   const [ordenAsc, setOrdenAsc] = useState(false)
 
-  const datosGrafica = useMemo<PuntoBarra[]>(() => {
-    if (modoGrafica === 'por_consultorio') {
-      const porCons = new Map<string, { area: string; atenciones: number; medicos: number }>()
-      for (const fila of datos) {
-        const actual = porCons.get(fila.numero_consultorio)
-        if (actual) {
-          actual.atenciones += fila.atenciones
-          actual.medicos += 1
-        } else {
-          porCons.set(fila.numero_consultorio, {
-            area: fila.area,
-            atenciones: fila.atenciones,
-            medicos: 1,
-          })
-        }
+  // Ranking de series (consultorios o combinaciones médico–consultorio) para colores y Top 5
+  const seriesRank = useMemo(() => {
+    const mapa = new Map<string, { key: string; etiqueta: string; total: number }>()
+
+    for (const fila of datosDiarios) {
+      const key =
+        modoGrafica === 'por_consultorio'
+          ? `cons:${fila.numero_consultorio}`
+          : `med:${fila.cedula_medico}|cons:${fila.numero_consultorio}`
+
+      const etiqueta =
+        modoGrafica === 'por_consultorio'
+          ? `Cons. ${fila.numero_consultorio}`
+          : `${nombreCortoMedico(fila.nombre_doctor)} · C${fila.numero_consultorio}`
+
+      const actual = mapa.get(key)
+      if (actual) {
+        actual.total += fila.atenciones
+      } else {
+        mapa.set(key, { key, etiqueta, total: fila.atenciones })
       }
-      return Array.from(porCons.entries())
-        .map(([numero, info]) => ({
-          etiqueta: `Cons. ${numero}`,
-          subtitulo: `${info.medicos} ${info.medicos === 1 ? 'médico' : 'médicos'} asignados`,
-          atenciones: info.atenciones,
-          area: info.area,
-        }))
-        .sort((a, b) => b.atenciones - a.atenciones)
     }
 
-    return [...datos]
-      .sort((a, b) => b.atenciones - a.atenciones)
-      .slice(0, 12)
-      .map((fila) => {
-        const partes = fila.nombre_doctor.split(' ')
-        const nombreCorto =
-          partes.length >= 2 ? `${partes[0]} ${partes[partes.length - 1]}` : fila.nombre_doctor
-        return {
-          etiqueta: `${nombreCorto} · C${fila.numero_consultorio}`,
-          subtitulo: `${fila.nombre_doctor} · Consultorio ${fila.numero_consultorio}`,
-          atenciones: fila.atenciones,
-          area: fila.area,
-        }
-      })
-  }, [datos, modoGrafica])
+    return Array.from(mapa.values())
+      .sort((a, b) => b.total - a.total || a.etiqueta.localeCompare(b.etiqueta))
+      .map((item, idx) => ({
+        ...item,
+        color: colorSerie(idx),
+        visiblePorDefecto: idx < TOP_VISIBLE,
+      }))
+  }, [datosDiarios, modoGrafica])
 
+  // Pivot diario (Lun – Dom) para la gráfica semanal
+  const serieGrafica = useMemo(() => {
+    const fechas = rangoFechas(desde, hasta)
+    const fechasConDatos = Array.from(new Set(datosDiarios.map((d) => d.fecha))).sort()
+    const ejeFechas = fechas.length > 0 && fechas.length <= 31 ? fechas : fechasConDatos
+
+    const porFecha = new Map<string, Record<string, number | string>>()
+    for (const f of ejeFechas) {
+      const punto: Record<string, number | string> = {
+        fecha: f,
+        etiqueta: nombreDiaCorto(f),
+      }
+      for (const s of seriesRank) {
+        punto[s.key] = 0
+      }
+      porFecha.set(f, punto)
+    }
+
+    for (const fila of datosDiarios) {
+      const punto = porFecha.get(fila.fecha)
+      if (!punto) continue
+      const key =
+        modoGrafica === 'por_consultorio'
+          ? `cons:${fila.numero_consultorio}`
+          : `med:${fila.cedula_medico}|cons:${fila.numero_consultorio}`
+      punto[key] = Number(punto[key] ?? 0) + fila.atenciones
+    }
+
+    return Array.from(porFecha.values())
+  }, [datosDiarios, desde, hasta, modoGrafica, seriesRank])
+
+  const ocultosActuales = ocultosPorModo[modoGrafica]
+
+  const esVisible = (key: string, defaultVisible: boolean): boolean => {
+    if (key in ocultosActuales) return !ocultosActuales[key]
+    return defaultVisible
+  }
+
+  const alternarSerie = (key: string, defaultVisible: boolean) => {
+    setOcultosPorModo((prev) => ({
+      ...prev,
+      [modoGrafica]: {
+        ...prev[modoGrafica],
+        [key]: esVisible(key, defaultVisible),
+      },
+    }))
+  }
+
+  const fechasEje = useMemo(
+    () => serieGrafica.map((p) => String(p.fecha)),
+    [serieGrafica],
+  )
+  const muchasSeries = seriesRank.length > 6
+
+  // Filtrado y ordenamiento de la tabla
   const filasTabla = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
     const filtradas = q
@@ -180,16 +280,16 @@ export default function AtencionesConsultorioReport({ datos, desde, hasta }: Pro
       className="report-section"
       aria-label="Reporte de atenciones por médico y consultorio"
     >
-      {/* Tarjeta de gráfica */}
+      {/* Tarjeta de gráfica semanal */}
       <article className="card">
         <div className="list-heading">
           <div>
             <h2>Reporte 2 · Atenciones por médico y consultorio</h2>
             <small className="chart-subtitle">
-              Semana del {desde} al {hasta} ·{' '}
-              {modoGrafica === 'medico_consultorio'
-                ? 'Combinaciones médico–consultorio con mayor volumen'
-                : 'Total consolidado por número de consultorio'}
+              Semana del {desde} al {hasta}
+              {seriesRank.length > TOP_VISIBLE
+                ? ` · Mostrando Top ${TOP_VISIBLE} (clic en la leyenda para mostrar otros)`
+                : ''}
             </small>
           </div>
 
@@ -199,54 +299,86 @@ export default function AtencionesConsultorioReport({ datos, desde, hasta }: Pro
             value={modoGrafica}
             onChange={(e) => setModoGrafica(e.target.value as ModoGrafica)}
           >
-            <option value="medico_consultorio">Por médico y consultorio</option>
             <option value="por_consultorio">Agrupado por consultorio</option>
+            <option value="medico_consultorio">Por médico y consultorio</option>
           </select>
         </div>
 
-        {datosGrafica.length > 0 ? (
-          <div className="chart-box tall">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={datosGrafica}
-                layout="vertical"
-                margin={{ top: 8, right: 24, left: 20, bottom: 8 }}
-              >
-                <CartesianGrid
-                  stroke={DESIGN_TOKENS.colors.linea}
-                  strokeDasharray="3 3"
-                  horizontal={false}
-                />
-                <XAxis
-                  type="number"
-                  allowDecimals={false}
-                  tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                  stroke={DESIGN_TOKENS.colors.linea}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="etiqueta"
-                  width={170}
-                  tick={{ fill: DESIGN_TOKENS.colors.navy, fontSize: 13, fontWeight: 700 }}
-                  stroke={DESIGN_TOKENS.colors.linea}
-                />
-                <Tooltip content={<TooltipConsultorio />} />
-                <Bar dataKey="atenciones" radius={[0, 8, 8, 0]} barSize={22}>
-                  {datosGrafica.map((entry, idx) => (
-                    <Cell
-                      key={entry.etiqueta}
-                      fill={
-                        modoGrafica === 'por_consultorio'
-                          ? idx === 0
-                            ? DESIGN_TOKENS.colors.tealOscuro
-                            : DESIGN_TOKENS.colors.teal
-                          : colorSerie(idx)
-                      }
+        {serieGrafica.length > 0 && seriesRank.length > 0 ? (
+          <div className={`chart-with-legend ${muchasSeries ? 'legend-bottom' : ''}`}>
+            <div
+              className="chart-side-legend"
+              role="group"
+              aria-label="Filtrar consultorios en gráfica"
+            >
+              {seriesRank.map((s) => {
+                const activo = esVisible(s.key, s.visiblePorDefecto)
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    className={`side-legend-item ${activo ? '' : 'inactive'}`}
+                    onClick={() => alternarSerie(s.key, s.visiblePorDefecto)}
+                  >
+                    <span className="side-legend-dot" style={{ background: s.color }} />
+                    <span className="side-legend-label">
+                      {s.etiqueta} ({s.total})
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="chart-canvas-wrap">
+              <div className="chart-box">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={serieGrafica}
+                    margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                  >
+                    <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                    <XAxis
+                      dataKey="etiqueta"
+                      orientation="top"
+                      axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                      tickLine={false}
+                      padding={{ left: 10, right: 10 }}
+                      tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
                     />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                    <YAxis
+                      allowDecimals={false}
+                      width={36}
+                      axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                      tickLine={false}
+                      tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                    />
+                    <Tooltip
+                      content={<TooltipSemanaConsultorio />}
+                      cursor={{ stroke: DESIGN_TOKENS.colors.linea, strokeWidth: 1.5 }}
+                    />
+                    {seriesRank.map((s) =>
+                      esVisible(s.key, s.visiblePorDefecto) ? (
+                        <Line
+                          key={s.key}
+                          type="monotone"
+                          dataKey={s.key}
+                          name={`${s.etiqueta} (${s.total})`}
+                          stroke={s.color}
+                          strokeWidth={3}
+                          dot={{ r: 5, fill: s.color, stroke: '#ffffff', strokeWidth: 2 }}
+                          activeDot={{
+                            r: 7,
+                            fill: s.color,
+                            stroke: '#ffffff',
+                            strokeWidth: 2,
+                          }}
+                        />
+                      ) : null,
+                    )}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="list-empty">
@@ -392,7 +524,7 @@ export default function AtencionesConsultorioReport({ datos, desde, hasta }: Pro
             </li>
             <li>
               <b>Atenciones:</b> cantidad de atenciones registradas por ese médico en dicho
-              consultorio durante el rango de fechas elegido.
+              consultorio durante la semana seleccionada.
             </li>
             <li>
               <b>Participación:</b> porcentaje que representa cada combinación sobre el total de

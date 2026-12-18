@@ -22,18 +22,6 @@ export default function KpiCards({ kpis, desde, hasta }: KpiCardsProps) {
       </article>
 
       <article className="card kpi-card">
-        <small>Médico con más atenciones</small>
-        <strong className={kpis.medico_top ? 'kpi-text' : ''}>
-          {kpis.medico_top ? kpis.medico_top.nombre_doctor : '—'}
-        </strong>
-        <span>
-          {kpis.medico_top
-            ? `${kpis.medico_top.total} atenciones · Céd. ${kpis.medico_top.cedula_medico}`
-            : 'Sin actividad esta semana'}
-        </span>
-      </article>
-
-      <article className="card kpi-card">
         <small>Consultorio más activo</small>
         <strong>
           {kpis.consultorio_top ? `Cons. ${kpis.consultorio_top.numero_consultorio}` : '—'}

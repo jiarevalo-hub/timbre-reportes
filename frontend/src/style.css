@@ -329,7 +329,7 @@ button:disabled {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
 
@@ -410,11 +410,13 @@ button:disabled {
 .chart-with-legend.legend-bottom .chart-side-legend {
   flex-direction: row;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   max-width: none;
   min-width: 0;
-  gap: 12px 18px;
-  padding-top: 10px;
+  max-height: 132px;
+  overflow-y: auto;
+  gap: 8px 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 

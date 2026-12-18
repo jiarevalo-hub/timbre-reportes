@@ -94,12 +94,23 @@ export interface ConsultaMedicoDia {
   finalizados: number
 }
 
-/** Reporte 2: El médico, el consultorio y cuántas atenciones hubo */
+/** Reporte 2: El médico, el consultorio y cuántas atenciones hubo (resumen semanal) */
 export interface AtencionMedicoConsultorio {
   cedula_medico: string
   nombre_doctor: string
   numero_consultorio: string
   area: string
+  llamados: number
+  atenciones: number
+}
+
+/** Reporte 2 desglosado por día para la gráfica semanal (Lun – Dom) */
+export interface AtencionConsultorioDia {
+  cedula_medico: string
+  nombre_doctor: string
+  numero_consultorio: string
+  area: string
+  fecha: string // YYYY-MM-DD
   llamados: number
   atenciones: number
 }
@@ -131,6 +142,7 @@ export interface DashboardReportesData {
   kpis: DashboardKpis
   consultas_por_dia: ConsultaMedicoDia[]
   atenciones_por_consultorio: AtencionMedicoConsultorio[]
+  atenciones_consultorio_por_dia: AtencionConsultorioDia[]
 }
 
 export type VistaDashboard = 'general' | 'consultas-dia' | 'atenciones-consultorio'

@@ -3,6 +3,7 @@ import type {
   ApiEnvelope,
   ApiMedicoPorDia,
   ApiReporteConsolidado,
+  AtencionConsultorioDia,
   AtencionMedicoConsultorio,
   ConsultaMedicoDia,
   DashboardReportesData,
@@ -80,7 +81,8 @@ export async function obtenerDashboardReportes(
     }))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.consultas - a.consultas)
 
-  // Reporte 2: Médico, consultorio y atenciones (consolidado en la semana)
+  // Reporte 2: Médico, consultorio y atenciones (por día + consolidado semanal)
+  const atenciones_consultorio_por_dia: AtencionConsultorioDia[] = []
   const mapaMedicoConsultorio = new Map<string, AtencionMedicoConsultorio>()
   const totalesConsultorio = new Map<
     string,
@@ -93,6 +95,16 @@ export async function obtenerDashboardReportes(
       areaPorMedicoConsultorio.get(`${item.medico}|${item.consultorio}`) ??
       areaPorConsultorio.get(item.consultorio) ??
       'SIN ÁREA'
+
+    atenciones_consultorio_por_dia.push({
+      cedula_medico: item.cedula_medico,
+      nombre_doctor: item.medico,
+      numero_consultorio: item.consultorio,
+      area,
+      fecha: item.dia,
+      llamados: item.total_llamados,
+      atenciones: item.total_atenciones,
+    })
 
     const existente = mapaMedicoConsultorio.get(key)
     if (existente) {
@@ -182,5 +194,6 @@ export async function obtenerDashboardReportes(
     },
     consultas_por_dia,
     atenciones_por_consultorio,
+    atenciones_consultorio_por_dia,
   }
 }

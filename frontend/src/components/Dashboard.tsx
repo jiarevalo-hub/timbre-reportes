@@ -29,6 +29,7 @@ function crearEstadoVacio(desde: string, hasta: string): DashboardReportesData {
     },
     consultas_por_dia: [],
     atenciones_por_consultorio: [],
+    atenciones_consultorio_por_dia: [],
   }
 }
 
@@ -174,8 +175,10 @@ export default function Dashboard({ vista }: DashboardProps) {
       {(vista === 'general' || vista === 'atenciones-consultorio') && (
         <AtencionesConsultorioReport
           datos={datos.atenciones_por_consultorio}
+          datosDiarios={datos.atenciones_consultorio_por_dia}
           desde={datos.filtros.desde}
           hasta={datos.filtros.hasta}
+          fechaActiva={fecha}
         />
       )}
     </div>
