@@ -23,15 +23,18 @@ function construirParams(filtros: FiltrosReporte): Record<string, string | numbe
 
 /**
  * URL directa al endpoint de exportación Excel (.xlsx) del backend Go.
+ * Si no se envían filtros, descarga TODA la data disponible sin recorte de fechas.
  */
-export function urlExportarExcel(filtros: FiltrosReporte): string {
-  const search = new URLSearchParams({
-    fecha_inicio: filtros.desde,
-    fecha_fin: filtros.hasta,
-  })
-  if (filtros.area_id) search.set('area_id', String(filtros.area_id))
-  if (filtros.cedula_medico) search.set('cedula_medico', filtros.cedula_medico)
-  return `${API_BASE_URL}/reportes/exportar-excel?${search.toString()}`
+export function urlExportarExcel(filtros?: Partial<FiltrosReporte>): string {
+  const search = new URLSearchParams()
+  if (filtros?.desde) search.set('fecha_inicio', filtros.desde)
+  if (filtros?.hasta) search.set('fecha_fin', filtros.hasta)
+  if (filtros?.area_id) search.set('area_id', String(filtros.area_id))
+  if (filtros?.cedula_medico) search.set('cedula_medico', filtros.cedula_medico)
+  const qs = search.toString()
+  return qs
+    ? `${API_BASE_URL}/reportes/exportar-excel?${qs}`
+    : `${API_BASE_URL}/reportes/exportar-excel`
 }
 
 /**

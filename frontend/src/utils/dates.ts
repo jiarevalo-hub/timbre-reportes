@@ -1,4 +1,5 @@
 const DIAS_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+const DIAS_LARGO = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
 
 /** Devuelve una fecha local en formato YYYY-MM-DD */
 export function formatearISOLocal(date: Date): string {
@@ -49,6 +50,19 @@ export function nombreDiaCorto(isoFecha: string): string {
   const [y, m, d] = isoFecha.split('-').map(Number)
   const date = new Date(y, m - 1, d)
   return DIAS_CORTO[date.getDay()]
+}
+
+/** Nombre completo del día de la semana, ej: "Lunes", "Martes" */
+export function nombreDiaLargo(isoFecha: string): string {
+  const [y, m, d] = isoFecha.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  return DIAS_LARGO[date.getDay()]
+}
+
+/** Fecha corta dd/mm, ej: "18/12" */
+export function formatearFechaCorta(isoFecha: string): string {
+  const [, m, d] = isoFecha.split('-').map(Number)
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`
 }
 
 /** Formato legible corto para gráficas y tablas, ej: "Jue 17/12" */

@@ -3,6 +3,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -14,7 +15,10 @@ import { colorSerie, DESIGN_TOKENS } from '../tokens'
 import type { ConsultaMedicoDia } from '../types/reportes'
 import {
   formatearDiaCompleto,
+  formatearDiaCorto,
+  formatearFechaCorta,
   nombreDiaCorto,
+  nombreDiaLargo,
   rangoFechas,
 } from '../utils/dates'
 import { descargarCsv } from '../utils/exportCsv'
@@ -24,10 +28,35 @@ interface Props {
   desde: string
   hasta: string
   fechaActiva: string
+  diaSeleccionado: string | null
 }
 
-type ModoGrafica = 'lineas' | 'barras' | 'total_diario'
-type OrdenColumna = 'fecha' | 'medico' | 'area' | 'consultas'
+type ModoGrafica = 'medico_dia' | 'lineas' | 'total_diario'
+type OrdenColumna = 'medico' | 'total'
+
+interface BarraMedicoDia {
+  key: string
+  etiqueta: string
+  medico: string
+  cedula: string
+  dia: string
+  area: string
+  consultas: number
+  llamados: number
+  finalizados: number
+}
+
+interface FilaMedicoSemana {
+  cedula: string
+  nombre: string
+  porDia: Record<string, number>
+  total: number
+}
+
+interface TooltipBarraProps {
+  active?: boolean
+  payload?: Array<{ payload?: BarraMedicoDia }>
+}
 
 interface TooltipEntry {
   name?: string
@@ -51,6 +80,18 @@ interface TopTickProps {
 
 const TOP_VISIBLE = 5
 
+function nombreCortoMedico(nombreCompleto: string): string {
+  const limpio = nombreCompleto.trim()
+  const partes = limpio.split(/\s+/)
+  if (partes.length >= 3 && /^(dr\.?|dra\.?)$/i.test(partes[0])) {
+    return `${partes[0]} ${partes[1]} ${partes[partes.length - 1]}`
+  }
+  if (partes.length >= 2) {
+    return `${partes[0]} ${partes[partes.length - 1]}`
+  }
+  return limpio
+}
+
 function TickDiaTop({ x = 0, y = 0, payload, fechaActiva, fechas }: TopTickProps) {
   const idx = payload?.index ?? -1
   const esActivo = idx >= 0 && fechas[idx] === fechaActiva
@@ -66,6 +107,31 @@ function TickDiaTop({ x = 0, y = 0, payload, fechaActiva, fechas }: TopTickProps
     >
       {payload?.value ?? ''}
     </text>
+  )
+}
+
+function TooltipMedicoDia({ active, payload }: TooltipBarraProps) {
+  const item = payload?.[0]?.payload
+  if (!active || !item) return null
+
+  return (
+    <div className="cem-tooltip">
+      <div className="cem-tooltip-title">{item.medico}</div>
+      <div className="cem-tooltip-row">
+        <span>Día</span>
+        <b>{item.dia}</b>
+      </div>
+      <div className="cem-tooltip-row">
+        <span>Atenciones</span>
+        <b>{item.consultas}</b>
+      </div>
+      <div className="cem-tooltip-row">
+        <span>Llamados / Finalizados</span>
+        <b>
+          {item.llamados} / {item.finalizados}
+        </b>
+      </div>
+    </div>
   )
 }
 
@@ -100,69 +166,87 @@ export default function ConsultasPorDiaReport({
   desde,
   hasta,
   fechaActiva,
+  diaSeleccionado,
 }: Props) {
-  const [modoGrafica, setModoGrafica] = useState<ModoGrafica>('lineas')
+  const [modoGrafica, setModoGrafica] = useState<ModoGrafica>('medico_dia')
   const [ocultos, setOcultos] = useState<Record<string, boolean>>({})
   const [busqueda, setBusqueda] = useState('')
-  const [ordenPor, setOrdenPor] = useState<OrdenColumna>('fecha')
+  const [ordenPor, setOrdenPor] = useState<OrdenColumna>('total')
   const [ordenAsc, setOrdenAsc] = useState(false)
 
-  // Ranking de médicos por total de consultas en el periodo (para colores y Top 5)
-  const medicosRank = useMemo(() => {
-    const mapa = new Map<
-      string,
-      { cedula: string; nombre: string; area: string; total: number }
-    >()
+  const diasSemana = useMemo(() => rangoFechas(desde, hasta), [desde, hasta])
+
+  // Modo efectivo: si el usuario eligió un solo día, la gráfica siempre es por médico y día
+  const modoEfectivo: ModoGrafica = diaSeleccionado ? 'medico_dia' : modoGrafica
+
+  // Barras horizontales por Nombre del Médico y Día
+  const barrasMedicoDia = useMemo<BarraMedicoDia[]>(() => {
+    const ordenado = [...datos].sort(
+      (a, b) => b.consultas - a.consultas || b.fecha.localeCompare(a.fecha),
+    )
+    const limite = diaSeleccionado ? ordenado.length : 15
+    return ordenado.slice(0, limite).map((fila) => ({
+      key: `${fila.cedula_medico}-${fila.fecha}`,
+      etiqueta: `${nombreCortoMedico(fila.nombre_doctor)} · ${formatearDiaCorto(fila.fecha)}`,
+      medico: fila.nombre_doctor,
+      cedula: fila.cedula_medico,
+      dia: formatearDiaCompleto(fila.fecha),
+      area: fila.area,
+      consultas: fila.consultas,
+      llamados: fila.llamados,
+      finalizados: fila.finalizados,
+    }))
+  }, [datos, diaSeleccionado])
+
+  // Agrupación matriz para la tabla: Filas = Médico, Columnas = Días (Lunes a Domingo)
+  const medicosSemana = useMemo<FilaMedicoSemana[]>(() => {
+    const mapa = new Map<string, FilaMedicoSemana>()
     for (const fila of datos) {
-      const actual = mapa.get(fila.cedula_medico)
-      if (actual) {
-        actual.total += fila.consultas
-      } else {
-        mapa.set(fila.cedula_medico, {
+      let actual = mapa.get(fila.cedula_medico)
+      if (!actual) {
+        actual = {
           cedula: fila.cedula_medico,
           nombre: fila.nombre_doctor,
-          area: fila.area,
-          total: fila.consultas,
-        })
+          porDia: {},
+          total: 0,
+        }
+        mapa.set(fila.cedula_medico, actual)
       }
+      actual.porDia[fila.fecha] = (actual.porDia[fila.fecha] ?? 0) + fila.consultas
+      actual.total += fila.consultas
     }
-    return Array.from(mapa.values())
-      .sort((a, b) => b.total - a.total)
-      .map((item, idx) => ({
-        ...item,
-        color: colorSerie(idx),
-        visiblePorDefecto: idx < TOP_VISIBLE,
-      }))
+    return Array.from(mapa.values()).sort((a, b) => b.total - a.total)
   }, [datos])
 
-  // Datos pivotados por fecha para la gráfica de líneas / barras
-  const serieGrafica = useMemo(() => {
-    const fechas = rangoFechas(desde, hasta)
-    const fechasConDatos = Array.from(new Set(datos.map((d) => d.fecha))).sort()
-    const ejeFechas = fechas.length > 0 && fechas.length <= 31 ? fechas : fechasConDatos
+  // Ranking de médicos para modo líneas semanal
+  const medicosRank = useMemo(
+    () =>
+      medicosSemana.map((item, idx) => ({
+        cedula: item.cedula,
+        nombre: item.nombre,
+        total: item.total,
+        color: colorSerie(idx),
+        visiblePorDefecto: idx < TOP_VISIBLE,
+      })),
+    [medicosSemana],
+  )
 
-    const porFecha = new Map<string, Record<string, number | string>>()
-    for (const f of ejeFechas) {
+  // Serie semanal por día para modo líneas / total diario
+  const serieGrafica = useMemo(() => {
+    return diasSemana.map((iso) => {
       const punto: Record<string, number | string> = {
-        fecha: f,
-        etiqueta: nombreDiaCorto(f),
+        fecha: iso,
+        etiqueta: `${nombreDiaCorto(iso)} ${formatearFechaCorta(iso)}`,
         total_dia: 0,
       }
-      for (const m of medicosRank) {
-        punto[m.cedula] = 0
+      for (const m of medicosSemana) {
+        const val = m.porDia[iso] ?? 0
+        punto[m.cedula] = val
+        punto.total_dia = Number(punto.total_dia) + val
       }
-      porFecha.set(f, punto)
-    }
-
-    for (const fila of datos) {
-      const punto = porFecha.get(fila.fecha)
-      if (!punto) continue
-      punto[fila.cedula_medico] = Number(punto[fila.cedula_medico] ?? 0) + fila.consultas
-      punto.total_dia = Number(punto.total_dia ?? 0) + fila.consultas
-    }
-
-    return Array.from(porFecha.values())
-  }, [datos, desde, hasta, medicosRank])
+      return punto
+    })
+  }, [diasSemana, medicosSemana])
 
   const esVisible = (cedula: string, defaultVisible: boolean): boolean => {
     if (cedula in ocultos) return !ocultos[cedula]
@@ -176,52 +260,34 @@ export default function ConsultasPorDiaReport({
     }))
   }
 
-  // Filtrado y ordenamiento de la tabla
+  // Filtrado y ordenamiento de la tabla matriz Médico × Días
   const filasTabla = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
     const filtradas = q
-      ? datos.filter(
-          (f) =>
-            f.nombre_doctor.toLowerCase().includes(q) ||
-            f.cedula_medico.toLowerCase().includes(q) ||
-            f.area.toLowerCase().includes(q) ||
-            f.fecha.includes(q),
+      ? medicosSemana.filter(
+          (f) => f.nombre.toLowerCase().includes(q) || f.cedula.toLowerCase().includes(q),
         )
-      : datos
+      : medicosSemana
 
     const dir = ordenAsc ? 1 : -1
     return [...filtradas].sort((a, b) => {
-      switch (ordenPor) {
-        case 'medico':
-          return a.nombre_doctor.localeCompare(b.nombre_doctor) * dir
-        case 'area':
-          return a.area.localeCompare(b.area) * dir
-        case 'consultas':
-          return (a.consultas - b.consultas) * dir
-        case 'fecha':
-        default: {
-          const cmp = a.fecha.localeCompare(b.fecha)
-          if (cmp !== 0) return cmp * dir
-          return (b.consultas - a.consultas)
-        }
+      if (ordenPor === 'medico') {
+        return a.nombre.localeCompare(b.nombre) * dir
       }
+      return (a.total - b.total) * dir
     })
-  }, [datos, busqueda, ordenPor, ordenAsc])
+  }, [medicosSemana, busqueda, ordenPor, ordenAsc])
 
-  const maxConsultasFila = useMemo(
-    () => filasTabla.reduce((max, f) => Math.max(max, f.consultas), 0),
-    [filasTabla],
-  )
-  const totalConsultasTabla = useMemo(
-    () => filasTabla.reduce((acc, f) => acc + f.consultas, 0),
-    [filasTabla],
-  )
-  const totalLlamadosTabla = useMemo(
-    () => filasTabla.reduce((acc, f) => acc + f.llamados, 0),
-    [filasTabla],
-  )
-  const totalFinalizadosTabla = useMemo(
-    () => filasTabla.reduce((acc, f) => acc + f.finalizados, 0),
+  const totalesPorDiaTabla = useMemo(() => {
+    const res: Record<string, number> = {}
+    for (const iso of diasSemana) {
+      res[iso] = filasTabla.reduce((acc, f) => acc + (f.porDia[iso] ?? 0), 0)
+    }
+    return res
+  }, [diasSemana, filasTabla])
+
+  const granTotalTabla = useMemo(
+    () => filasTabla.reduce((acc, f) => acc + f.total, 0),
     [filasTabla],
   )
 
@@ -230,7 +296,7 @@ export default function ConsultasPorDiaReport({
       setOrdenAsc((prev) => !prev)
     } else {
       setOrdenPor(col)
-      setOrdenAsc(col === 'medico' || col === 'area')
+      setOrdenAsc(col === 'medico')
     }
   }
 
@@ -240,26 +306,25 @@ export default function ConsultasPorDiaReport({
   }
 
   const exportarCsv = () => {
+    const sufijo = diaSeleccionado ? diaSeleccionado : `${desde}_a_${hasta}`
+    const cabecerasDias = diasSemana.map(
+      (iso) => `${nombreDiaLargo(iso)} ${formatearFechaCorta(iso)}`,
+    )
     descargarCsv(
-      `reporte_consultas_medico_dia_${desde}_a_${hasta}.csv`,
-      ['Médico', 'Cédula', 'Área', 'Día', 'Llamados', 'Atenciones', 'Finalizados'],
+      `reporte_medico_por_dia_${sufijo}.csv`,
+      ['Médico', 'Cédula', ...cabecerasDias, 'Total'],
       filasTabla.map((f) => [
-        f.nombre_doctor,
-        f.cedula_medico,
-        f.area,
-        f.fecha,
-        f.llamados,
-        f.consultas,
-        f.finalizados,
+        f.nombre,
+        f.cedula,
+        ...diasSemana.map((iso) => f.porDia[iso] ?? 0),
+        f.total,
       ]),
     )
   }
 
-  const fechasEje = useMemo(
-    () => serieGrafica.map((p) => String(p.fecha)),
-    [serieGrafica],
-  )
+  const fechasEje = useMemo(() => serieGrafica.map((p) => String(p.fecha)), [serieGrafica])
   const muchosMedicos = medicosRank.length > 6
+  const alturaBarras = Math.max(300, Math.min(720, barrasMedicoDia.length * 36 + 48))
 
   return (
     <section className="report-section" aria-label="Reporte de consultas por médico y día">
@@ -267,187 +332,195 @@ export default function ConsultasPorDiaReport({
       <article className="card">
         <div className="list-heading">
           <div>
-            <h2>Reporte 1 · Consultas por médico y día</h2>
+            <h2>Reporte 1 · Consultas por nombre de médico y día</h2>
             <small className="chart-subtitle">
-              Semana del {desde} al {hasta}
-              {modoGrafica !== 'total_diario' && medicosRank.length > TOP_VISIBLE
-                ? ` · Mostrando Top ${TOP_VISIBLE} médicos (clic en la leyenda para mostrar otros)`
-                : ''}
+              {diaSeleccionado
+                ? `Día seleccionado: ${formatearDiaCompleto(diaSeleccionado)} (${barrasMedicoDia.length} ${
+                    barrasMedicoDia.length === 1 ? 'médico' : 'médicos'
+                  } con consultas)`
+                : `Semana del ${desde} al ${hasta} · Nombre del médico y día de atención`}
             </small>
           </div>
 
-          <select
-            className="chart-select"
-            aria-label="Tipo de gráfica de consultas por día"
-            value={modoGrafica}
-            onChange={(e) => setModoGrafica(e.target.value as ModoGrafica)}
-          >
-            <option value="lineas">Líneas por médico y día</option>
-            <option value="barras">Barras por médico y día</option>
-            <option value="total_diario">Total acumulado por día</option>
-          </select>
+          {!diaSeleccionado && (
+            <select
+              className="chart-select"
+              aria-label="Tipo de gráfica de consultas por día"
+              value={modoGrafica}
+              onChange={(e) => setModoGrafica(e.target.value as ModoGrafica)}
+            >
+              <option value="medico_dia">Por nombre de médico y día</option>
+              <option value="lineas">Líneas semanal por médico</option>
+              <option value="total_diario">Total acumulado por día</option>
+            </select>
+          )}
         </div>
 
-        {serieGrafica.length > 0 && medicosRank.length > 0 ? (
-          <div
-            className={`chart-with-legend ${
-              modoGrafica === 'total_diario' || muchosMedicos ? 'legend-bottom' : ''
-            }`}
-          >
-            {modoGrafica !== 'total_diario' && (
-              <div
-                className="chart-side-legend"
-                role="group"
-                aria-label="Filtrar médicos en gráfica"
-              >
-                {medicosRank.map((m) => {
-                  const activo = esVisible(m.cedula, m.visiblePorDefecto)
-                  return (
-                    <button
-                      key={m.cedula}
-                      type="button"
-                      className={`side-legend-item ${activo ? '' : 'inactive'}`}
-                      onClick={() => alternarMedico(m.cedula, m.visiblePorDefecto)}
-                    >
-                      <span className="side-legend-dot" style={{ background: m.color }} />
-                      <span className="side-legend-label">
-                        {m.nombre} ({m.total})
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+        {barrasMedicoDia.length > 0 ? (
+          modoEfectivo === 'medico_dia' ? (
+            <div style={{ width: '100%', height: alturaBarras }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={barrasMedicoDia}
+                  layout="vertical"
+                  margin={{ top: 8, right: 28, left: 16, bottom: 8 }}
+                >
+                  <CartesianGrid
+                    stroke={DESIGN_TOKENS.colors.linea}
+                    strokeDasharray="3 3"
+                    horizontal={false}
+                  />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                    stroke={DESIGN_TOKENS.colors.linea}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="etiqueta"
+                    width={245}
+                    tick={{ fill: DESIGN_TOKENS.colors.navy, fontSize: 12, fontWeight: 700 }}
+                    stroke={DESIGN_TOKENS.colors.linea}
+                  />
+                  <Tooltip content={<TooltipMedicoDia />} />
+                  <Bar dataKey="consultas" name="Atenciones" radius={[0, 8, 8, 0]} barSize={20}>
+                    {barrasMedicoDia.map((entry, idx) => (
+                      <Cell key={entry.key} fill={colorSerie(idx)} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div
+              className={`chart-with-legend ${
+                modoEfectivo === 'total_diario' || muchosMedicos ? 'legend-bottom' : ''
+              }`}
+            >
+              {modoEfectivo !== 'total_diario' && (
+                <div
+                  className="chart-side-legend"
+                  role="group"
+                  aria-label="Filtrar médicos en gráfica"
+                >
+                  {medicosRank.map((m) => {
+                    const activo = esVisible(m.cedula, m.visiblePorDefecto)
+                    return (
+                      <button
+                        key={m.cedula}
+                        type="button"
+                        className={`side-legend-item ${activo ? '' : 'inactive'}`}
+                        onClick={() => alternarMedico(m.cedula, m.visiblePorDefecto)}
+                      >
+                        <span className="side-legend-dot" style={{ background: m.color }} />
+                        <span className="side-legend-label">
+                          {m.nombre} ({m.total})
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
-            <div className="chart-canvas-wrap">
-              <div className="chart-box">
-                <ResponsiveContainer width="100%" height="100%">
-                  {modoGrafica === 'lineas' ? (
-                    <LineChart
-                      data={serieGrafica}
-                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
-                    >
-                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
-                      <XAxis
-                        dataKey="etiqueta"
-                        orientation="top"
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        padding={{ left: 10, right: 10 }}
-                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        width={36}
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      />
-                      <Tooltip
-                        content={<TooltipConsultas />}
-                        cursor={{ stroke: DESIGN_TOKENS.colors.linea, strokeWidth: 1.5 }}
-                      />
-                      {medicosRank.map((m) =>
-                        esVisible(m.cedula, m.visiblePorDefecto) ? (
-                          <Line
-                            key={m.cedula}
-                            type="monotone"
-                            dataKey={m.cedula}
-                            name={`${m.nombre} (${m.total})`}
-                            stroke={m.color}
-                            strokeWidth={3}
-                            dot={{ r: 5, fill: m.color, stroke: '#ffffff', strokeWidth: 2 }}
-                            activeDot={{
-                              r: 7,
-                              fill: m.color,
-                              stroke: '#ffffff',
-                              strokeWidth: 2,
-                            }}
-                          />
-                        ) : null,
-                      )}
-                    </LineChart>
-                  ) : modoGrafica === 'barras' ? (
-                    <BarChart
-                      data={serieGrafica}
-                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
-                    >
-                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
-                      <XAxis
-                        dataKey="etiqueta"
-                        orientation="top"
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        width={36}
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      />
-                      <Tooltip content={<TooltipConsultas />} />
-                      {medicosRank.map((m) =>
-                        esVisible(m.cedula, m.visiblePorDefecto) ? (
-                          <Bar
-                            key={m.cedula}
-                            dataKey={m.cedula}
-                            name={`${m.nombre} (${m.total})`}
-                            fill={m.color}
-                            radius={[6, 6, 0, 0]}
-                          />
-                        ) : null,
-                      )}
-                    </BarChart>
-                  ) : (
-                    <BarChart
-                      data={serieGrafica}
-                      margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
-                    >
-                      <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
-                      <XAxis
-                        dataKey="etiqueta"
-                        orientation="top"
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        width={36}
-                        axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
-                        tickLine={false}
-                        tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
-                      />
-                      <Tooltip content={<TooltipConsultas />} />
-                      <Bar
-                        dataKey="total_dia"
-                        name="Total de atenciones"
-                        fill={DESIGN_TOKENS.colors.teal}
-                        radius={[8, 8, 0, 0]}
-                      />
-                    </BarChart>
-                  )}
-                </ResponsiveContainer>
+              <div className="chart-canvas-wrap">
+                <div className="chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    {modoEfectivo === 'lineas' ? (
+                      <LineChart
+                        data={serieGrafica}
+                        margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                      >
+                        <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                        <XAxis
+                          dataKey="etiqueta"
+                          orientation="top"
+                          axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                          tickLine={false}
+                          padding={{ left: 10, right: 10 }}
+                          tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          width={36}
+                          axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                          tickLine={false}
+                          tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                        />
+                        <Tooltip
+                          content={<TooltipConsultas />}
+                          cursor={{ stroke: DESIGN_TOKENS.colors.linea, strokeWidth: 1.5 }}
+                        />
+                        {medicosRank.map((m) =>
+                          esVisible(m.cedula, m.visiblePorDefecto) ? (
+                            <Line
+                              key={m.cedula}
+                              type="monotone"
+                              dataKey={m.cedula}
+                              name={`${m.nombre} (${m.total})`}
+                              stroke={m.color}
+                              strokeWidth={3}
+                              dot={{ r: 5, fill: m.color, stroke: '#ffffff', strokeWidth: 2 }}
+                              activeDot={{
+                                r: 7,
+                                fill: m.color,
+                                stroke: '#ffffff',
+                                strokeWidth: 2,
+                              }}
+                            />
+                          ) : null,
+                        )}
+                      </LineChart>
+                    ) : (
+                      <BarChart
+                        data={serieGrafica}
+                        margin={{ top: 26, right: 22, left: 4, bottom: 12 }}
+                      >
+                        <CartesianGrid stroke={DESIGN_TOKENS.colors.linea} />
+                        <XAxis
+                          dataKey="etiqueta"
+                          orientation="top"
+                          axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                          tickLine={false}
+                          tick={<TickDiaTop fechaActiva={fechaActiva} fechas={fechasEje} />}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          width={36}
+                          axisLine={{ stroke: DESIGN_TOKENS.colors.linea }}
+                          tickLine={false}
+                          tick={{ fill: DESIGN_TOKENS.colors.textoSuave, fontSize: 13 }}
+                        />
+                        <Tooltip content={<TooltipConsultas />} />
+                        <Bar
+                          dataKey="total_dia"
+                          name="Total de atenciones"
+                          fill={DESIGN_TOKENS.colors.teal}
+                          radius={[8, 8, 0, 0]}
+                        />
+                      </BarChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
               </div>
             </div>
-          </div>
+          )
         ) : (
           <div className="list-empty">
-            No hay consultas registradas para el rango y filtros seleccionados.
+            No hay consultas registradas para{' '}
+            {diaSeleccionado ? formatearDiaCompleto(diaSeleccionado) : 'esta semana'}.
           </div>
         )}
       </article>
 
-      {/* Tarjeta de tabla */}
+      {/* Tarjeta de tabla: Matriz Médico (filas) × Días con nombre y fecha (columnas) */}
       <article className="card">
         <div className="list-heading">
           <div>
             <h2>Detalle diario por médico</h2>
             <small className="chart-subtitle">
-              Médico, día y cantidad de consultas realizadas ({filasTabla.length}{' '}
-              {filasTabla.length === 1 ? 'registro' : 'registros'})
+              Nombre del médico y atenciones por día ({filasTabla.length}{' '}
+              {filasTabla.length === 1 ? 'médico' : 'médicos'})
             </small>
           </div>
 
@@ -455,7 +528,7 @@ export default function ConsultasPorDiaReport({
             <input
               type="search"
               className="table-search"
-              placeholder="Buscar médico, cédula o fecha…"
+              placeholder="Buscar médico o cédula…"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
             />
@@ -484,107 +557,76 @@ export default function ConsultasPorDiaReport({
                       Médico {indicadorOrden('medico')}
                     </button>
                   </th>
-                  <th>
+                  {diasSemana.map((iso) => (
+                    <th
+                      key={iso}
+                      className={`day-col-cell ${diaSeleccionado === iso ? 'day-col-active' : ''}`}
+                    >
+                      {nombreDiaLargo(iso)}
+                      <br />
+                      <small>{formatearFechaCorta(iso)}</small>
+                    </th>
+                  ))}
+                  <th className="day-col-cell">
                     <button
                       type="button"
                       className="th-sort"
-                      onClick={() => cambiarOrden('area')}
+                      onClick={() => cambiarOrden('total')}
                     >
-                      Área {indicadorOrden('area')}
+                      Total {indicadorOrden('total')}
                     </button>
                   </th>
-                  <th>
-                    <button
-                      type="button"
-                      className="th-sort"
-                      onClick={() => cambiarOrden('fecha')}
-                    >
-                      Día {indicadorOrden('fecha')}
-                    </button>
-                  </th>
-                  <th>
-                    <button
-                      type="button"
-                      className="th-sort"
-                      onClick={() => cambiarOrden('consultas')}
-                    >
-                      Atenciones {indicadorOrden('consultas')}
-                    </button>
-                  </th>
-                  <th>Llamados</th>
-                  <th>Finalizados</th>
-                  <th>Volumen relativo</th>
                 </tr>
               </thead>
 
               <tbody>
-                {filasTabla.map((fila) => {
-                  const pct =
-                    maxConsultasFila > 0
-                      ? Math.round((fila.consultas / maxConsultasFila) * 100)
-                      : 0
-                  return (
-                    <tr key={`${fila.cedula_medico}-${fila.fecha}`}>
-                      <td>
-                        <div className="cell-doctor">
-                          <b>{fila.nombre_doctor}</b>
-                          <small>Céd. {fila.cedula_medico}</small>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="hora-badge">{fila.area}</span>
-                      </td>
-                      <td>{formatearDiaCompleto(fila.fecha)}</td>
-                      <td>
-                        <span className="count-pill">{fila.consultas}</span>
-                      </td>
-                      <td>{fila.llamados}</td>
-                      <td>{fila.finalizados}</td>
-                      <td>
-                        <div className="inline-bar-cell">
-                          <div className="bar-track">
-                            <div className="bar-fill" style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="inline-bar-pct">{pct}%</span>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {filasTabla.map((fila) => (
+                  <tr key={fila.cedula}>
+                    <td>
+                      <div className="cell-doctor">
+                        <b>{fila.nombre}</b>
+                        <small>Céd. {fila.cedula}</small>
+                      </div>
+                    </td>
+                    {diasSemana.map((iso) => {
+                      const val = fila.porDia[iso] ?? 0
+                      return (
+                        <td
+                          key={iso}
+                          className={`day-col-cell ${diaSeleccionado === iso ? 'day-col-active' : ''}`}
+                        >
+                          {val > 0 ? <span className="count-pill">{val}</span> : '—'}
+                        </td>
+                      )
+                    })}
+                    <td className="day-col-cell">
+                      <b>{fila.total}</b>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
 
               <tfoot>
                 <tr>
-                  <td colSpan={3}>Total de la semana</td>
-                  <td>{totalConsultasTabla}</td>
-                  <td>{totalLlamadosTabla}</td>
-                  <td>{totalFinalizadosTabla}</td>
-                  <td>—</td>
+                  <td>Total por día</td>
+                  {diasSemana.map((iso) => (
+                    <td
+                      key={iso}
+                      className={`day-col-cell ${diaSeleccionado === iso ? 'day-col-active' : ''}`}
+                    >
+                      {totalesPorDiaTabla[iso] ?? 0}
+                    </td>
+                  ))}
+                  <td className="day-col-cell">
+                    <b>{granTotalTabla}</b>
+                  </td>
                 </tr>
               </tfoot>
             </table>
           </div>
         ) : (
-          <div className="list-empty">No se encontraron registros con los filtros actuales.</div>
+          <div className="list-empty">No se encontraron médicos con los filtros actuales.</div>
         )}
-
-        <details className="table-help">
-          <summary>¿Cómo se calcula este reporte?</summary>
-          <ul>
-            <li>
-              <b>Médico:</b> identificado mediante <code>medicos.numero_cedula</code> y su nombre
-              registrado en <code>medicos.nombre_doctor</code>.
-            </li>
-            <li>
-              <b>Día:</b> fecha calendario del llamado tomada de{' '}
-              <code>llamados_consultorio.fecha_hora_llamado</code> (zona horaria local).
-            </li>
-            <li>
-              <b>Consultas realizadas:</b> total de consultas registradas para ese médico en el
-              día indicado.
-            </li>
-          </ul>
-        </details>
       </article>
     </section>
   )

@@ -368,6 +368,137 @@ button:disabled {
 }
 
 /* ==========================================================================
+   Selector de días de la semana (Lunes a Domingo)
+   ========================================================================== */
+
+.week-days-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.week-days-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.week-days-title {
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.week-all-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.week-days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.week-day-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px;
+  text-align: left;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.week-day-card:hover {
+  border-color: var(--cem-teal);
+  transform: translateY(-2px);
+}
+
+.week-day-card.empty {
+  opacity: 0.68;
+}
+
+.week-day-card.active {
+  background: var(--cem-deep);
+  border-color: var(--cem-deep);
+  color: #ffffff;
+  opacity: 1;
+  box-shadow: 0 8px 20px rgba(0, 109, 119, 0.22);
+}
+
+.week-day-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.week-day-card small {
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cem-navy);
+}
+
+.week-day-date {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.week-day-card strong {
+  font-size: clamp(24px, 2.2vw, 32px);
+  line-height: 1.1;
+  color: var(--cem-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-day-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.week-day-card.active small,
+.week-day-card.active strong,
+.week-day-card.active .week-day-date,
+.week-day-card.active .week-day-sub {
+  color: #ffffff;
+}
+
+.day-col-cell {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-col-active {
+  background: rgba(0, 128, 128, 0.08);
+  font-weight: 800;
+}
+
+@media (max-width: 1024px) {
+  .week-days-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .week-days-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
    Gráficas (Recharts con estética CEM)
    ========================================================================== */
 
