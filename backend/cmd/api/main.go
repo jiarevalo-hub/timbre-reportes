@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -25,11 +26,24 @@ func main() {
 		corsOrigin = "http://localhost:5173"
 	}
 
+	dataSource := strings.ToLower(strings.TrimSpace(os.Getenv("DATA_SOURCE")))
+	if dataSource == "" && os.Getenv("USE_MOCK_DB") == "true" {
+		dataSource = "mock"
+	}
+
 	var repo repository.ReportesRepositoryInterface
-	if os.Getenv("USE_MOCK_DB") == "true" {
+	switch dataSource {
+	case "api":
+		apiURL := os.Getenv("TIMBRE_API_URL")
+		if apiURL == "" {
+			apiURL = "http://172.16.27.16:8001"
+		}
+		log.Printf("Modo API remota activado (consumiendo datos reales desde %s)", apiURL)
+		repo = repository.NewHttpReportesRepository(apiURL)
+	case "mock":
 		log.Println("Modo MOCK activado (datos de prueba en memoria, sin PostgreSQL)")
 		repo = repository.NewMockReportesRepository()
-	} else {
+	default:
 		pool := database.Connect(os.Getenv("DATABASE_URL"))
 		defer pool.Close()
 		repo = repository.NewReportesRepository(pool)
