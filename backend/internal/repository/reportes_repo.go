@@ -31,6 +31,7 @@ func (r *ReportesRepository) GetMedicoPorDia(ctx context.Context, f models.Filtr
 		  AND ($3::int IS NULL OR l.area_id = $3)
 		  AND ($4::text IS NULL OR l.cedula_medico = $4)
 		GROUP BY m.numero_cedula, m.nombre_doctor, dia
+		HAVING COUNT(l.fecha_hora_atencion) > 0
 		ORDER BY dia ASC, total_atenciones DESC;
 	`
 	rows, err := r.DB.Query(ctx, query, f.FechaInicio, f.FechaFin, f.AreaID, f.CedulaMedico)
@@ -69,6 +70,7 @@ func (r *ReportesRepository) GetConsultorioMedicoPorDia(ctx context.Context, f m
 		  AND ($3::int IS NULL OR l.area_id = $3)
 		  AND ($4::text IS NULL OR l.cedula_medico = $4)
 		GROUP BY l.numero_consultorio, m.numero_cedula, m.nombre_doctor, dia
+		HAVING COUNT(l.fecha_hora_atencion) > 0
 		ORDER BY dia ASC, l.numero_consultorio ASC, total_atenciones DESC;
 	`
 	rows, err := r.DB.Query(ctx, query, f.FechaInicio, f.FechaFin, f.AreaID, f.CedulaMedico)
@@ -105,8 +107,8 @@ func (r *ReportesRepository) GetConsolidado(ctx context.Context, f models.Filtro
 			COUNT(*)::int,
 			COUNT(l.fecha_hora_atencion)::int,
 			COUNT(l.fecha_hora_fin_atencion)::int,
-			COUNT(DISTINCT l.cedula_medico)::int,
-			COUNT(DISTINCT l.numero_consultorio)::int,
+			COUNT(DISTINCT l.cedula_medico) FILTER (WHERE l.fecha_hora_atencion IS NOT NULL)::int,
+			COUNT(DISTINCT l.numero_consultorio) FILTER (WHERE l.fecha_hora_atencion IS NOT NULL)::int,
 			COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM (l.fecha_hora_atencion - l.fecha_hora_llamado)) / 60.0)
 				FILTER (WHERE l.fecha_hora_atencion IS NOT NULL AND l.fecha_hora_atencion >= l.fecha_hora_llamado)::numeric, 2), 0)::float8,
 			COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM (l.fecha_hora_fin_atencion - l.fecha_hora_atencion)) / 60.0)
@@ -218,6 +220,7 @@ func (r *ReportesRepository) GetConsolidado(ctx context.Context, f models.Filtro
 		  AND ($3::int IS NULL OR l.area_id = $3)
 		  AND ($4::text IS NULL OR l.cedula_medico = $4)
 		GROUP BY dia, area, l.numero_consultorio, m.nombre_doctor
+		HAVING COUNT(l.fecha_hora_atencion) > 0
 		ORDER BY dia DESC, area ASC, l.numero_consultorio ASC;
 	`
 	detRows, err := r.DB.Query(ctx, detQuery, f.FechaInicio, f.FechaFin, f.AreaID, f.CedulaMedico)
@@ -297,8 +300,8 @@ func (r *ReportesRepository) GetRegistrosMasivos(ctx context.Context, f models.F
 	return res, rows.Err()
 }
 
-// Catálogos para los selectores de filtro del frontend
-func (r *ReportesRepository) GetFiltros(ctx context.Context) (*models.FiltrosDisponibles, error) {
+// Catálogos para los selectores de filtro del frontend (solo médicos y consultorios con consulta en el rango)
+func (r *ReportesRepository) GetFiltros(ctx context.Context, f models.FiltrosQuery) (*models.FiltrosDisponibles, error) {
 	out := &models.FiltrosDisponibles{
 		Areas:        []models.AreaOpcion{},
 		Medicos:      []models.MedicoOpcion{},
@@ -318,7 +321,16 @@ func (r *ReportesRepository) GetFiltros(ctx context.Context) (*models.FiltrosDis
 		out.Areas = append(out.Areas, a)
 	}
 
-	mRows, err := r.DB.Query(ctx, `SELECT numero_cedula, nombre_doctor FROM medicos WHERE active = TRUE ORDER BY nombre_doctor ASC;`)
+	medQuery := `
+		SELECT DISTINCT m.numero_cedula, m.nombre_doctor
+		FROM llamados_consultorio l
+		JOIN medicos m ON m.numero_cedula = l.cedula_medico
+		WHERE l.fecha_hora_atencion IS NOT NULL
+		  AND DATE(l.fecha_hora_llamado AT TIME ZONE 'America/Guayaquil') BETWEEN $1::date AND $2::date
+		  AND ($3::int IS NULL OR l.area_id = $3)
+		ORDER BY m.nombre_doctor ASC;
+	`
+	mRows, err := r.DB.Query(ctx, medQuery, f.FechaInicio, f.FechaFin, f.AreaID)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +343,15 @@ func (r *ReportesRepository) GetFiltros(ctx context.Context) (*models.FiltrosDis
 		out.Medicos = append(out.Medicos, m)
 	}
 
-	cRows, err := r.DB.Query(ctx, `SELECT DISTINCT numero_consultorio FROM llamados_consultorio ORDER BY numero_consultorio ASC;`)
+	consQuery := `
+		SELECT DISTINCT l.numero_consultorio
+		FROM llamados_consultorio l
+		WHERE l.fecha_hora_atencion IS NOT NULL
+		  AND DATE(l.fecha_hora_llamado AT TIME ZONE 'America/Guayaquil') BETWEEN $1::date AND $2::date
+		  AND ($3::int IS NULL OR l.area_id = $3)
+		ORDER BY l.numero_consultorio ASC;
+	`
+	cRows, err := r.DB.Query(ctx, consQuery, f.FechaInicio, f.FechaFin, f.AreaID)
 	if err != nil {
 		return nil, err
 	}
