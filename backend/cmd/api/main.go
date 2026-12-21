@@ -21,9 +21,16 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	corsOrigin := os.Getenv("CORS_ORIGIN")
-	if corsOrigin == "" {
-		corsOrigin = "http://localhost:5173"
+	corsOriginRaw := os.Getenv("CORS_ORIGIN")
+	if corsOriginRaw == "" {
+		corsOriginRaw = "http://localhost:5173"
+	}
+	var allowedOrigins []string
+	for _, o := range strings.Split(corsOriginRaw, ",") {
+		trimmed := strings.TrimSpace(o)
+		if trimmed != "" {
+			allowedOrigins = append(allowedOrigins, trimmed)
+		}
 	}
 
 	dataSource := strings.ToLower(strings.TrimSpace(os.Getenv("DATA_SOURCE")))
@@ -53,7 +60,7 @@ func main() {
 
 	r := gin.Default()
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:  []string{corsOrigin},
+		AllowOrigins:  allowedOrigins,
 		AllowMethods:  []string{"GET", "OPTIONS"},
 		AllowHeaders:  []string{"Origin", "Content-Type"},
 		ExposeHeaders: []string{"Content-Disposition"},
